@@ -18,6 +18,8 @@ const PORT = 5000;
 const TCP_PORT = 6000;
 const TCP_PORT_2 = 6001; // Ruptela ECO5 Lite
 const TCP_PORT_3 = 7000; // Jimi IoT LL301
+const TCP_PORT_4 = 6002; // WanWay GS900 (protocolo Concox/GT06)
+const JIMI_PORTS = [TCP_PORT_3, TCP_PORT_4]; // Puertos que usan el parser Jimi/Concox
 const GETCORS = process.env.CORS;
 const corsOptions = {
     origin: GETCORS,
@@ -368,8 +370,8 @@ function createTcpServer(port, serverName) {
     }, (socket) => {
         const clientInfo = `${socket.remoteAddress}:${socket.remotePort}`;
 
-        // Solo mostrar conexiones del puerto 7000 (Jimi IoT)
-        if (port === TCP_PORT_3) {
+        // Solo mostrar conexiones de los puertos Jimi/Concox (7000 y 6002)
+        if (JIMI_PORTS.includes(port)) {
             console.log(`[${serverName}] Nueva conexión desde: ${clientInfo}`);
         }
 
@@ -382,8 +384,8 @@ function createTcpServer(port, serverName) {
         let dataBuffer = Buffer.alloc(0);
 
         socket.on('data', (data) => {
-            if (port === TCP_PORT_3) {
-                // Para Jimi IoT LL301 - procesamiento directo y mejorado
+            if (JIMI_PORTS.includes(port)) {
+                // Para Jimi IoT LL301 y WanWay GS900 - mismo protocolo Concox
                 processJimiIoTDataImproved(data, port, socket, clients);
                 return;
             }
@@ -421,7 +423,7 @@ function createTcpServer(port, serverName) {
 
         // Manejo de timeout
         socket.on('timeout', () => {
-            if (port === TCP_PORT_3) {
+            if (JIMI_PORTS.includes(port)) {
                 console.warn(`[${serverName}] Timeout en conexión: ${clientInfo}`);
             }
             socket.end();
@@ -429,7 +431,7 @@ function createTcpServer(port, serverName) {
 
         // Manejo de errores
         socket.on('error', (err) => {
-            if (port === TCP_PORT_3) {
+            if (JIMI_PORTS.includes(port)) {
                 switch (err.code) {
                     case 'ETIMEDOUT':
                         break;
@@ -451,7 +453,7 @@ function createTcpServer(port, serverName) {
 
         // Manejo de cierre de conexión
         socket.on('close', (hadError) => {
-            if (port === TCP_PORT_3) {
+            if (JIMI_PORTS.includes(port)) {
                 if (hadError) {
                     console.warn(`[${serverName}] Cliente desconectado con error: ${clientInfo}`);
                 } else {
@@ -470,7 +472,7 @@ function createTcpServer(port, serverName) {
         });
 
         socket.on('end', () => {
-            if (port === TCP_PORT_3) {
+            if (JIMI_PORTS.includes(port)) {
                 console.log(`[${serverName}] Cliente terminó conexión: ${clientInfo}`);
             }
         });
@@ -494,10 +496,11 @@ function createTcpServer(port, serverName) {
     return tcpServer;
 }
 
-// Crear los tres servidores TCP
+// Crear los servidores TCP
 const tcpServer1 = createTcpServer(TCP_PORT, 'TCP-6000-Ruptela-Pro5');
 const tcpServer2 = createTcpServer(TCP_PORT_2, 'TCP-6001-Ruptela-ECO5');
 const tcpServer3 = createTcpServer(TCP_PORT_3, 'TCP-7000-Jimi-LL301');
+const tcpServer4 = createTcpServer(TCP_PORT_4, 'TCP-6002-WanWay-GS900');
 
 // Ruta API para obtener estadísticas de dispositivos Jimi
 app.get('/api/jimi/stats', (req, res) => {
@@ -518,11 +521,12 @@ setInterval(() => {
     const connections1 = tcpServer1.connections || 0;
     const connections2 = tcpServer2.connections || 0;
     const connections3 = tcpServer3.connections || 0;
-    const totalConnections = connections1 + connections2 + connections3;
+    const connections4 = tcpServer4.connections || 0;
+    const totalConnections = connections1 + connections2 + connections3 + connections4;
 
-    // Solo mostrar si hay conexiones del puerto 7000 (Jimi IoT)
-    if (connections3 > 0) {
-        console.log(`[STATS] Conexiones TCP - Jimi LL301: ${connections3}, Total: ${totalConnections}`);
+    // Solo mostrar si hay conexiones Jimi/Concox (7000 y 6002)
+    if (connections3 > 0 || connections4 > 0) {
+        console.log(`[STATS] Conexiones TCP - Jimi LL301: ${connections3}, WanWay GS900: ${connections4}, Total: ${totalConnections}`);
     }
 }, 60000); // Cada minuto
 
@@ -542,9 +546,11 @@ process.on('SIGTERM', () => {
     tcpServer1.close(() => {
         tcpServer2.close(() => {
             tcpServer3.close(() => {
-                httpServer.close(() => {
-                    console.log('Todos los servidores cerrados');
-                    process.exit(0);
+                tcpServer4.close(() => {
+                    httpServer.close(() => {
+                        console.log('Todos los servidores cerrados');
+                        process.exit(0);
+                    });
                 });
             });
         });
@@ -556,9 +562,11 @@ process.on('SIGINT', () => {
     tcpServer1.close(() => {
         tcpServer2.close(() => {
             tcpServer3.close(() => {
-                httpServer.close(() => {
-                    console.log('Todos los servidores cerrados');
-                    process.exit(0);
+                tcpServer4.close(() => {
+                    httpServer.close(() => {
+                        console.log('Todos los servidores cerrados');
+                        process.exit(0);
+                    });
                 });
             });
         });

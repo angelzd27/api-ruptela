@@ -466,10 +466,6 @@ function processGPSLocationPacket(buffer, protocolNumber) {
     offset += 4;
     let longitude = longitudeRaw / 1800000.0;
 
-    // Para México, ajustar longitud (debe ser negativa)
-    if (longitude > 0 && longitude < 180) {
-        longitude = -longitude;
-    }
 
     // Speed (1 byte)
     const speed = buffer.readUInt8(offset++);
@@ -479,10 +475,15 @@ function processGPSLocationPacket(buffer, protocolNumber) {
     offset += 2;
 
     const course = courseStatus & 0x03FF; // 10 bits para curso
-    const gpsRealTime = (courseStatus >>> 5) & 0x01;
-    const positioned = (courseStatus >>> 4) & 0x01;
-    const eastWest = (courseStatus >>> 3) & 0x01;
-    const northSouth = (courseStatus >>> 2) & 0x01;
+    // Las banderas van en el byte alto de courseStatus (bits 13-10)
+    const gpsRealTime = (courseStatus >>> 13) & 0x01;
+    const positioned = (courseStatus >>> 12) & 0x01;
+    const eastWest = (courseStatus >>> 11) & 0x01;   // 1 = Oeste
+    const northSouth = (courseStatus >>> 10) & 0x01; // 1 = Norte
+
+    // Hemisferio según las banderas (México: N/O, Argentina: S/O)
+    if (northSouth === 0) latitude = -latitude;
+    if (eastWest === 1) longitude = -longitude;
 
     // MCC (2 bytes)
     const mcc = buffer.readUInt16BE(offset);
@@ -698,6 +699,7 @@ export function processJimiIoTDataImproved(rawData, port, socket, clients) {
                 // Este caso ya no se necesita porque lo manejamos arriba
                 break;
 
+            case 0x13: // Heartbeat GT06/Concox (WanWay GS900)
             case JIMI_COMMANDS.HEARTBEAT_STATUS:
             case JIMI_COMMANDS.HEARTBEAT:
                 imei = socket.imei || 'unknown'; // AGREGADO
@@ -710,6 +712,7 @@ export function processJimiIoTDataImproved(rawData, port, socket, clients) {
                 console.log(`[JIMI LL301] ✅ Heartbeat ACK enviado: ${heartbeatACK.toString('hex').toUpperCase()}`);
                 break;
 
+            case 0x12: // Posición GPS+LBS GT06/Concox
             case JIMI_COMMANDS.GPS_LOCATION_2G:
             case JIMI_COMMANDS.GPS_LOCATION_4G:
                 imei = socket.imei || 'unknown';
