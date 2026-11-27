@@ -600,7 +600,42 @@ function processDeviceStatus(buffer) {
 /**
  * Función principal mejorada para procesar datos Jimi IoT LL301
  */
-export function processJimiIoTDataImproved(rawData, port, socket, clients) {
+/**
+ * Separa los paquetes que llegan en un mismo bloque TCP (o partidos en varios)
+ * 7878 = longitud de 1 byte, 7979 = longitud de 2 bytes (paquetes extendidos)
+ */
+export function processJimiIoTDataImproved(data, port, socket, clients) {
+    socket.jimiBuffer = socket.jimiBuffer ? Buffer.concat([socket.jimiBuffer, data]) : data;
+
+    while (socket.jimiBuffer.length >= 5) {
+        const buf = socket.jimiBuffer;
+        const start = buf.readUInt16BE(0);
+        let total;
+
+        if (start === 0x7878) {
+            total = buf.readUInt8(2) + 5;
+        } else if (start === 0x7979) {
+            total = buf.readUInt16BE(2) + 6;
+        } else {
+            // Basura: buscar el siguiente inicio de paquete
+            const next = Math.min(
+                ...[buf.indexOf('7878', 1, 'hex'), buf.indexOf('7979', 1, 'hex')].filter(i => i > 0),
+                buf.length
+            );
+            socket.jimiBuffer = buf.slice(next);
+            continue;
+        }
+
+        if (buf.length < total) break; // Paquete incompleto, esperar más datos
+
+        socket.jimiBuffer = buf.slice(total);
+        processSingleJimiPacket(buf.slice(0, total), port, socket, clients);
+    }
+
+    if (socket.jimiBuffer.length > 10000) socket.jimiBuffer = Buffer.alloc(0);
+}
+
+function processSingleJimiPacket(rawData, port, socket, clients) {
     let imei = null; // AGREGADO para logging
 
     try {
@@ -627,8 +662,10 @@ export function processJimiIoTDataImproved(rawData, port, socket, clients) {
             return;
         }
 
-        const dataLength = rawData.readUInt8(2);
-        const protocolNumber = rawData.readUInt8(3);
+        // 7979: longitud de 2 bytes y el protocolo se recorre una posición
+        const isExtended = startFlag === 0x7979;
+        const dataLength = isExtended ? rawData.readUInt16BE(2) : rawData.readUInt8(2);
+        const protocolNumber = isExtended ? rawData.readUInt8(4) : rawData.readUInt8(3);
 
         console.log(`[JIMI LL301] Protocolo: 0x${protocolNumber.toString(16)}, Longitud: ${dataLength}`);
 
@@ -732,6 +769,20 @@ export function processJimiIoTDataImproved(rawData, port, socket, clients) {
                     emitGPSData(parsedData, port, clients, socket);  // 🔧 AGREGADO: socket parameter
                 }
                 break;
+
+            case JIMI_COMMANDS.GENERAL_INFO: { // 0x94 - Info general (7979), no requiere ACK
+                imei = socket.imei || 'unknown';
+                jimiLogger.logPacket(imei, protocolNumber, rawData.length, true);
+                const infoType = rawData.readUInt8(5);
+                if (infoType === 0x00) {
+                    // Voltaje externo en centésimas de volt
+                    const voltage = rawData.readUInt16BE(6) / 100;
+                    console.log(`[JIMI] 🔋 ${imei} | Voltaje externo: ${voltage} V`);
+                } else {
+                    console.log(`[JIMI] ℹ️ ${imei} | Info general tipo 0x${infoType.toString(16)}`);
+                }
+                break;
+            }
 
             case 0x7D: // AGREGADO: General info
                 imei = socket.imei || 'unknown';
