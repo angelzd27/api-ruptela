@@ -696,11 +696,16 @@ function processSingleJimiPacket(rawData, port, socket, clients) {
                 socket.write(loginACK);
                 console.log(`[JIMI LL301] ✅ ACK Login enviado: ${loginACK.toString('hex').toUpperCase()}`);
 
-                // AGREGADO: Configurar GPS manager inteligente
-                setTimeout(() => {
-                    socket.gpsManager = new JimiGPSManager(socket, imei, parsedData.serialNumber);
-                    console.log('[JIMI LL301] ✅ Login completado. GPS Manager configurado.');
-                }, 2000);
+                // GPS manager solo para LL301 (puerto 7000). El WanWay GS900 (6002)
+                // reporta solo y responde "Command Error!" al comando 0x80 vacío.
+                if (port === 7000) {
+                    setTimeout(() => {
+                        socket.gpsManager = new JimiGPSManager(socket, imei, parsedData.serialNumber);
+                        console.log('[JIMI LL301] ✅ Login completado. GPS Manager configurado.');
+                    }, 2000);
+                } else {
+                    console.log(`[JIMI] ✅ Login completado (${imei}) - esperando reportes automáticos`);
+                }
                 break;
 
             case 0x8A: // Time calibration REQUEST from device
@@ -769,6 +774,19 @@ function processSingleJimiPacket(rawData, port, socket, clients) {
                     emitGPSData(parsedData, port, clients, socket);  // 🔧 AGREGADO: socket parameter
                 }
                 break;
+
+            case 0x15:   // Respuesta del dispositivo a un comando del servidor (7878)
+            case 0x21: { // Respuesta del dispositivo a un comando del servidor (7979)
+                imei = socket.imei || 'unknown';
+                jimiLogger.logPacket(imei, protocolNumber, rawData.length, true);
+                // [start][len][proto][cmdLen][serverFlag 4B][texto][idioma 2B][serial][crc][0D0A]
+                const lenSize = isExtended ? 2 : 1;
+                const textStart = 2 + lenSize + 1 + (protocolNumber === 0x15 ? 1 : 0) + 4;
+                const textEnd = rawData.length - 2 - 2 - 2 - (protocolNumber === 0x15 ? 2 : 0);
+                const reply = rawData.slice(textStart, textEnd).toString('latin1');
+                console.log(`[JIMI] 💬 ${imei} | Respuesta a comando: ${reply}`);
+                break; // No requiere ACK
+            }
 
             case JIMI_COMMANDS.GENERAL_INFO: { // 0x94 - Info general (7979), no requiere ACK
                 imei = socket.imei || 'unknown';
